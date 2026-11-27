@@ -13,14 +13,13 @@ Heimdall is a thin Crossplane composition wrapping kube-prometheus-stack + Loki 
 
 Why this matters: from inside this Heimdall repo, grepping `priority` under `crossplane/` (or anywhere else in-repo) returns nothing. First-time wirers waste ~20 min searching here before realizing the mapping is defined server-side in the sibling Nidavellir component's ntfy template. This skill exists largely to short-circuit that mistake.
 
-## The second trap: probes need no `release` label, rules do
+## The second trap: no `release` label needed, and the knobs are independent
 
-Discovery scope differs by object type here, and the asymmetry is deliberate:
+`ServiceMonitor`, `PodMonitor`, `Probe` and `PrometheusRule` are all discovered **cluster-wide**: all four `*SelectorNilUsesHelmValues` are `false`. The self-health rule's `release:` label only documents intent.
 
-- **`ServiceMonitor` / `PodMonitor` / `Probe`** — discovered **cluster-wide**. No `release` label. All three `*SelectorNilUsesHelmValues` are `false`.
-- **`PrometheusRule`** — still scoped by `release: heimdall-<xrsuffix>-kube-prometheus`, because rules are authored by this composition.
+Older docs said ServiceMonitors needed the label; heimdall#11 changed that and probes and rules followed later. If something you authored is silently not discovered, check which knob is actually set. They're independent, and setting all but one is the easy mistake (Probes were the first casualty).
 
-Older docs said ServiceMonitors needed the label; heimdall#11 changed that and the probe equivalent followed later. If something you authored is silently not discovered, check which of the three knobs is actually set — they're independent, and setting two of three is the easy mistake.
+Because `ruleSelector: {}` is cluster-wide, a rule's namespace is only where it lives. ntfy grants `everyone:heimdall-*:rw`, so a new `heimdall-*` topic needs no ACL edit; an ACL change itself needs an ntfy restart (Nidavellir's `ntfy/README.md`).
 
 ## Watching a service (the probe primitive)
 
@@ -53,6 +52,7 @@ Decisions baked into the current composition that aren't self-evident:
 - **`retentionDays` defaults to 7 as a stopgap** — fallout from the 2026-05-15 Prometheus PVC crashloop. The proper fix is object-storage migration (Phase-2 `objectStoreBucket`). Don't bump the default blindly; longer retention on the current PVC layout risks re-hitting the crashloop. 7d is also the ceiling for any percentile-based right-sizing work — long-term trend belongs in a git-backed observations file, not in a bigger TSDB.
 - **Loki is not an archive — noise is dropped before it is stored.** Fallout from the 2026-09-20 Loki disk-full crashloop, where three containers were 83% of ingest. The collector drops successful (2xx/3xx) access-log lines cluster-wide, trims the k8s attribute set, and skips containers named in the claim's `logExcludeContainers`; Loki itself logs at `warn` because at `info` it was its own second-largest tenant. When a source gets loud, quiet it at the source or add it here — don't grow the PVC to fit it. The chart **replaces** lists rather than merging them, so any list under the collector `config:` must restate the preset entries it wants to keep (the self-exclusion glob is the one that bites).
 - **A filling volume is tier 3, in any namespace; a nearly-full one is tier 4.** Routed by alertname (`HeimdallPVC.*|HeimdallVolume.*|KubePersistentVolume.*`), criticals by `watched: "true"`. It was tier-2 chatter until the Loki fill sat there unread for four days. The chart's own `KubePersistentVolumeFillingUp` is disabled as a duplicate of these.
+- **Nothing in the stack runs BestEffort.** `resources: {}` on anything with a liveness probe restart-loops once its node is contended; ArgoCD, kube-state-metrics, node-exporter, prometheus-operator and nginx all hit it. Sweep for `resources: {}` rather than finding them one outage at a time. DaemonSets (node-exporter, the OTel collector) keep requests tiny but nonzero: the cluster autoscaler ignores a Pending DaemonSet pod, so a node too full for the request loses that metric permanently, and nonzero keeps it Burstable.
 - **Control-plane `*Down` rules are disabled unconditionally, not per-environment.** They fire on rancher-desktop as well as GKE; neither exposes those components. `coreDns` *is* conditional, because k3s genuinely runs real CoreDNS on `:9153` and GKE's kube-dns does not. If you're tempted to make the `*Down` toggles conditional too, don't — that was checked.
 - **Verify hygiene with `ALERTS{alertstate="firing", severity="critical"}`.** It should be empty. A permanent critical devalues the tier and eventually gets the phone channel muted, which is how the 2026-07-27 Artifactory outage went unnoticed for 14 hours while the pipeline delivered 92 notifications with zero failures.
 - **Phase-2 design fields aren't in the XRD yet.** `oidcEnabled` and `objectStoreBucket` exist in design notes but not in `crossplane/xrd.yaml`'s schema. Setting them in a claim doesn't silently no-op at composition time — they get dropped by **schema pruning** before the composition ever sees them. Wire the XRD first.

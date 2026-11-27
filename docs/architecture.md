@@ -34,7 +34,7 @@ The Crossplane Composition (`crossplane/composition.yaml`) uses
 
 This Prometheus discovers `ServiceMonitor`, `PodMonitor` and `Probe` resources **cluster-wide**, via `serviceMonitorSelectorNilUsesHelmValues`, `podMonitorSelectorNilUsesHelmValues` and `probeSelectorNilUsesHelmValues` all set to `false`. Consumers therefore need **no** `release` label — which matters because that label embeds a composite suffix that is random per cluster and unknowable to a resource authored in another repository.
 
-The self-health `PrometheusRule` still carries `release: <name>-kube-prometheus`, because rule discovery (`ruleSelectorNilUsesHelmValues`) is deliberately left at its default: rules are authored by this composition, so scoping them is correct.
+`PrometheusRule` discovery is cluster-wide too (`ruleSelectorNilUsesHelmValues: false`, so `ruleSelector: {}`), letting app repos ship their own rules. The self-health rule keeps its `release: <name>-kube-prometheus` label only to document intent. A rule's namespace is therefore just where it lives, not what it watches.
 
 Grafana data sources are wired inline in the kube-prometheus-stack values:
 - Prometheus (default, auto-discovered by sidecar)
@@ -43,7 +43,7 @@ Grafana data sources are wired inline in the kube-prometheus-stack values:
 
 ## Alerting & Notification
 
-AlertManager routes firing alerts by severity to ntfy (in-cluster at `http://ntfy.ntfy.svc.cluster.local/heimdall-alerts?template=heimdall`), with the `critical` route on a 1 h repeat interval. The `?template=heimdall` query selects ntfy's server-side message template (shipped by Nidavellir), which maps `severity`→ntfy priority — `critical`→5 (pierces Do Not Disturb), `warning`→3 (quiet) — and formats a readable title/body from the webhook JSON. This sidesteps AlertManager's inability to set ntfy's `Priority`/`Title` headers on a `webhook_configs` post; see the [alert-formatting design](https://github.com/SiliconSaga/nidavellir/blob/main/docs/plans/2026-05-25-ntfy-alert-formatting-design.md). For flood control the route tree blackholes the default (a `null` receiver with no integrations); only `critical` and `warning` reach ntfy. ntfy is deployed as a 0-replica standby in the homelab via Nidavellir — delivery only succeeds where ntfy is active, which is expected.
+AlertManager routes firing alerts by severity to ntfy (in-cluster at `http://ntfy.ntfy.svc.cluster.local/heimdall-alerts?template=heimdall`), with the `critical` route on a 1 h repeat interval. The `?template=heimdall` query selects ntfy's server-side message template (shipped by Nidavellir), which pins each tier to an ntfy priority (`heimdall-info` 2, `heimdall-workload` 3, `heimdall-watched` 4; 5 is unused) and formats a readable title/body from the webhook JSON. This sidesteps AlertManager's inability to set ntfy's `Priority`/`Title` headers on a `webhook_configs` post; see the [alert-formatting design](https://github.com/SiliconSaga/nidavellir/blob/main/docs/plans/2026-05-25-ntfy-alert-formatting-design.md). For flood control the route tree blackholes the default (a `null` receiver with no integrations); only `critical` and `warning` reach ntfy. ntfy is deployed as a 0-replica standby in the homelab via Nidavellir — delivery only succeeds where ntfy is active, which is expected.
 
 A dormant Knarr escalation seam is wired into the `ntfy-critical` receiver as a second `webhook_configs` entry. When the Claim's `knarrWebhookUrl` parameter is unset the seam emits nothing (gated by `{{- if }}` in the go-template, so no inert placeholder URL is rendered). When set, Knarr receives the standard AlertManager webhook v4 payload and handles SMS/call escalation for critical alerts. The full notification routing design is documented at https://github.com/SiliconSaga/nidavellir/blob/main/docs/plans/2026-05-21-alert-notification-routing-design.md.
 
@@ -62,11 +62,15 @@ Probing supplies the axis that makes severity principled rather than arbitrary:
 | Signal | Severity | Reasoning |
 |--------|----------|-----------|
 | Internal state (crashloops, PVC fill, restarts) | `warning` | Informs diagnosis. Whether it matters depends entirely on *which* workload. |
-| Black-box unreachability | `critical` | Unambiguous: users are affected right now. Earns priority 5 and the DND bypass. |
+| Black-box unreachability | `critical` | Unambiguous: users are affected right now. Earns the `heimdall-watched` tier (priority 4). |
+
+Priority 5 is the only ntfy priority that pierces Do Not Disturb, and it is deliberately unused until an alert has earned the trust to wake someone.
 
 `HeimdallWatchedServiceDown` uses `for: 3m` — long enough to ride out a rolling restart or brief node blip, short enough to page within minutes.
 
 `ArgoCDApplicationUnknown` is the one internal signal promoted to `critical`, because `Unknown` is the state `Healthy` hides: when ArgoCD cannot read an Application's source (a wiped seed repository, three times over), nothing reconciles, and every Application keeps reporting the health it last computed. The series is `argocd_app_info` from ArgoCD's own application-controller metrics — off by default, turned on by nordri's `argocd` Application and scraped from `argo` by the `argocd-application-controller` ServiceMonitor this composition renders. `ArgoCDMetricsAbsent` guards the guard.
+
+Don't alert on Argo health alone. A wiped seed leaves every seed-sourced Application `Unknown` but Healthy, because live objects keep running, while apps sourced from upstream Helm or GitHub stay Synced, so the list reads half-healthy. Argo has also reported a 0/6 crashlooping pod as Healthy. And the rule is deployed by the same GitOps it watches, so it is no guard against GitOps itself being dead.
 
 ### Alert hygiene
 
@@ -75,6 +79,10 @@ Probing supplies the axis that makes severity principled rather than arbitrary:
 `coreDns` is environment-conditional rather than off, because the two clusters genuinely differ: k3s runs real CoreDNS exposing metrics on `:9153`, while GKE runs kube-dns, which does not.
 
 The health of this is measurable: `ALERTS{alertstate="firing", severity="critical"}` should normally be empty. A permanently non-empty critical set means hygiene has regressed.
+
+The opposite failure is quieter. A `warning` with no `watched` label routes to `heimdall-info` at priority 2, where a backup that never succeeded (`ValheimBackupNotUploaded`) fired for days unseen, with the tiering working as designed. Decide per rule whether "never succeeded" deserves the watched route.
+
+`group_by: [alertname, namespace]` turns one fleet-wide condition into one page per namespace when the rule is per-instance over a shared resource (one DNS record). Model fleet-wide conditions as a single rule that carries no namespace label.
 
 ## Storage Strategy (Progressive)
 

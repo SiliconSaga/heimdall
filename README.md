@@ -131,7 +131,7 @@ Alerts come with it automatically, no extra wiring:
 | Alert | Fires when | Severity |
 |-------|-----------|----------|
 | `HeimdallProbedServiceDown` | Probe fails for 3 minutes | warning → quiet push |
-| `HeimdallWatchedServiceDown` | Same, but only for opted-in probes | **critical** → priority 5 |
+| `HeimdallWatchedServiceDown` | Same, but only for opted-in probes | **critical** → `heimdall-watched` (priority 4) |
 | `HeimdallWatchedServiceSlow` | Response exceeds 5s for 10 minutes | warning |
 | `HeimdallCertExpiringSoon` | TLS cert expires within 14 days | warning |
 | `HeimdallProbeScrapeFailing` | Prometheus can't reach the exporter | **critical** |
@@ -175,6 +175,11 @@ report healthy while the service is still unusable.
 and inform diagnosis; black-box unreachability is what earns `critical` and the
 Do-Not-Disturb bypass. That split is deliberate — it is the difference between
 "a pod is restarting" (often uninteresting) and "users are affected right now".
+
+## Operating it
+
+Diagnosis recipes, dashboard testing, Loki capacity limits and rule-authoring
+traps: [docs/operational-notes.md](docs/operational-notes.md).
 
 ## Current status
 
