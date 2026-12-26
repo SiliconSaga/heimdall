@@ -29,10 +29,9 @@ commands:
         exit 1
       fi
 
-      # Read Grafana admin password from the deployed Secret
-      GRAFANA_PW=$(kubectl get secret -n heimdall \
-        -l app.kubernetes.io/name=grafana \
-        -o jsonpath='{.items[0].data.admin-password}' | base64 -d)
+      # Read Grafana admin password from the ESO-delivered Secret
+      GRAFANA_PW=$(kubectl get secret -n heimdall grafana-admin-credentials \
+        -o jsonpath='{.data.admin-password}' | base64 -d)
 
       # Check that Prometheus, Loki, and Tempo data sources exist
       # Use Authorization header instead of URL credentials (safe for special chars)

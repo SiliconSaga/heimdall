@@ -7,7 +7,7 @@ LGTM stack (Loki, Grafana, Tempo, Prometheus) via a single Crossplane Claim.
 
 | Signal | Tool | Access |
 |--------|------|--------|
-| Metrics | Prometheus + AlertManager | http://prometheus.localhost |
+| Metrics | Prometheus + AlertManager | `http://prometheus.<domain>` (homelab only; port-forward elsewhere) |
 | Logs | Loki (SingleBinary) | via Grafana Explore |
 | Traces | Tempo (OTLP) | via Grafana Explore |
 | Dashboards | Grafana | http://grafana.localhost |
