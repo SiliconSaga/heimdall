@@ -1,0 +1,34 @@
+# Grafana's break-glass admin. The password is born in OpenBao (the realm's
+# openbao-seeds) and never in Git. Grafana keeps no volume, so it recreates this
+# user from the Secret on every start; it stays when SSO arrives.
+#
+# The spelled-out defaults match what admission writes, so ArgoCD sees no drift.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: grafana-admin-credentials
+  namespace: heimdall
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: openbao-kv
+    kind: ClusterSecretStore
+  target:
+    name: grafana-admin-credentials
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      mergePolicy: Replace
+      data:
+        admin-user: admin
+        admin-password: '{{ index . "admin-password" }}'
+  data:
+    - secretKey: admin-password
+      remoteRef:
+        key: secret/heimdall/grafana
+        property: admin-password
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+        nullBytePolicy: Ignore
