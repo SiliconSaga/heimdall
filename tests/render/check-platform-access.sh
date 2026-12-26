@@ -17,9 +17,13 @@ done
 entrypoints() { # $1=env $2=IngressRoute name
     yq -N 'select(.spec.forProvider.manifest.kind == "IngressRoute" and .spec.forProvider.manifest.metadata.name == "'"$2"'") | .spec.forProvider.manifest.spec.entryPoints | join(",")' "$tmp/$1.yaml" | tr -d '\r'
 }
+routes() { # $1=env $2=IngressRoute name: how many are rendered, whatever is in them
+    yq -N 'select(.spec.forProvider.manifest.kind == "IngressRoute" and .spec.forProvider.manifest.metadata.name == "'"$2"'") | .kind' "$tmp/$1.yaml" | tr -d '\r' | grep -c . || true
+}
 want "gke grafana entry points"        "$(entrypoints gke grafana)"        "websecure"
 want "homelab grafana entry points"    "$(entrypoints homelab grafana)"    "web,websecure"
-want "gke prometheus route"            "$(entrypoints gke prometheus)"     ""
+want "gke prometheus routes"           "$(routes gke prometheus)"          "0"
+want "homelab prometheus routes"       "$(routes homelab prometheus)"      "1"
 want "homelab prometheus route"        "$(entrypoints homelab prometheus)" "web"
 for env in gke homelab; do
     want "$env grafana admin Secret" \

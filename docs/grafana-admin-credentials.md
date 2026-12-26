@@ -14,12 +14,19 @@ Seed OpenBao before syncing Heimdall, from the nordri checkout: `./openbao-confi
 
 ## Rotate it
 
-Grafana reads the password only when it creates the user. It has no persistent volume, so every pod start creates the user again: write the new value to OpenBao, wait for the ExternalSecret to refresh (up to an hour), then restart the Grafana deployment. **If Grafana is ever given a volume, a restart stops being enough** and the password must also be reset with `grafana-cli admin reset-admin-password`.
+Grafana reads the password only when it creates the user. It has no persistent volume, so every pod start creates the user again.
+
+1. **Keep the current password**, because OpenBao is about to lose it: `GRAFANA_PW_OLD=$(kubectl get secret grafana-admin-credentials -n heimdall -o jsonpath='{.data.admin-password}' | base64 -d)`
+2. Write the new value to OpenBao, and wait for the ExternalSecret to refresh (up to an hour).
+3. Restart the Grafana deployment.
+4. Check that the old password is refused.
+
+**If Grafana is ever given a volume, a restart stops being enough** and the password must also be reset with `grafana-cli admin reset-admin-password`.
 
 ## Check it
 
-The old password must be refused. A new Secret alone does not prove that.
+The password that was replaced must be refused; a new Secret alone does not prove that. After a rotation that is `$GRAFANA_PW_OLD`. On the first move off the chart default it is `admin`.
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -u admin:admin https://grafana.<domain>/api/org   # 401
+printf 'user = "admin:%s"\n' "${GRAFANA_PW_OLD:-admin}" | curl -s -o /dev/null -w '%{http_code}\n' --config - https://grafana.<domain>/api/org   # 401
 ```
